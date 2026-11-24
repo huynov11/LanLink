@@ -77,7 +77,7 @@ Các điểm dưới đây đã chốt trong **[CONTRACT.md](CONTRACT.md)**. Mu�
 
 ## Thứ tự làm
 
-1. Cả nhóm đọc CONTRACT.md và cùng tạo `state.py`.
+1. Cả nhóm đọc [CONTRACT.md](CONTRACT.md) và cùng tạo `state.py`.
 2. Ba người làm song song:
    - A đưa ngay bản `out()` đơn giản để B và C dùng được;
    - B làm xong `protocol.py` trước;
