@@ -65,6 +65,7 @@ Các điểm dưới đây đã chốt trong **[CONTRACT.md](CONTRACT.md)**. Mu�
 
 | Nội dung | Mục |
 | --- | --- |
+| Cấu trúc thư mục, sơ đồ import, quy tắc import | §0 |
 | Hằng số, quy tắc đặt tên, trạng thái | §1 |
 | Protocol UDP (`HELLO`) | §2 |
 | Protocol TCP (`HI`, `MSG`, `BYE`, `FILE`) và quy tắc kiểm tra header | §3 |
