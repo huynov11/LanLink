@@ -7,12 +7,55 @@ Phân công (theo `work.md`): **A**: discovery + UI · **B**: chat TCP · **C**:
 
 ---
 
+## 0. Cấu trúc dự án
+
+```
+LAN-Chat/
+├── README.md · requirements.txt · .gitignore   ← chỉ 3 file này ở gốc
+├── src/                    ← toàn bộ code, để phẳng (không thư mục con, không __init__.py)
+│   ├── lanchat.py          A  file chạy chính
+│   ├── state.py            cả nhóm  hằng số + dữ liệu dùng chung + lock
+│   ├── ui.py               A
+│   ├── discovery.py        A
+│   ├── protocol.py         B
+│   ├── chat.py             B
+│   ├── filetransfer.py     C
+│   └── test_*.py           test của từng người
+└── docs/
+    ├── CONTRACT.md · work.md
+    ├── report/             báo cáo (A ghép)
+    └── wireshark/          ảnh chụp (C)
+```
+Luôn chạy lệnh từ **gốc repo**: `python src/lanchat.py ...`, `python src/test_protocol.py`. Thư mục `downloads/` được tạo ở gốc repo và không đẩy lên git.
+
+**File nào import file nào**
+```
+                 lanchat.py
+       ┌──────────┼──────────┬──────────────┐
+       ▼          ▼          ▼              ▼
+  discovery.py  chat.py ◄──► filetransfer.py   ui.py
+       │          │   └──────┬──────┘          │
+       │          ▼          ▼                 │
+       │       protocol.py                     │
+       └──────────┴──────► state.py ◄──────────┘
+```
+`state.py` và `protocol.py` không import file nào khác của dự án. `chat.py` và `filetransfer.py` import lẫn nhau, xem quy tắc 1.
+
+**Quy tắc**
+1. Với file của dự án, luôn viết `import chat` rồi gọi `chat.get_current()`. **Không** viết `from chat import get_current`: cách đó làm hỏng import vòng tròn giữa `chat` và `filetransfer`, và làm gán `state.current = ...` không có tác dụng.
+2. Hằng số chỉ khai báo trong `state.py`; dùng `state.MAX_MSG`, không tự gõ số.
+3. Import một file không được làm gì: không mở socket, không chạy thread ở cấp module. Mọi thứ chỉ khởi động khi `lanchat.py` gọi.
+4. Không dùng `print`; dùng `ui.out()`. Chỉ `ui.py` được `print`.
+5. Mỗi người chỉ sửa file của mình. `state.py` và CONTRACT.md chỉ sửa khi cả nhóm đồng ý.
+
+---
+
 ## 1. Môi trường & hằng số
 
 - Python 3.10+. Chỉ dùng thư viện chuẩn (`socket`, `threading`, `os`, `time`, `argparse`) + `prompt_toolkit` (`pip install prompt_toolkit`).
 - Chạy chương trình:
   ```
-  python lanchat.py --name Quan [--port 5000] [--broadcast <broadcast>]
+  python src/lanchat.py --name Quan [--port 5000] [--broadcast <broadcast>]
   ```
   Khi test nhiều instance trên 1 máy không có mạng: `--broadcast 127.255.255.255`, mỗi instance một `--port` khác nhau.
 
