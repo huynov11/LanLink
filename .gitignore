@@ -8,3 +8,7 @@ __pycache__/
 .venv/
 .vscode/
 .firecrawl/
+CLAUDE.md
+docs/
+_stubs/
+downloads/
