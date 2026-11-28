@@ -4,14 +4,10 @@ import os
 import socket
 import threading
 
-from protocol import ProtocolError, recv_exact, read_until_bar, read_size
 import chat, state
-from ui import out
+import protocol
+import ui
 
-# shortcut: hằng số (CONTRACT §1) đặt tạm ở đây vì nhóm chưa chốt chỗ chung, chuyển đi khi đã chốt
-CHUNK = 65536
-DOWNLOAD_DIR = "downloads"
-MAX_FIELD = 255
 _finalize_lock = threading.Lock()
 
 
@@ -38,21 +34,21 @@ def _progress(label, done, total, last_mark):
     pct = done * 100 // total
     mark = pct // 10 * 10
     if last_mark < mark < 100:
-        out(f"[*] {label} ... {mark}%")
+        ui.out(f"[*] {label} ... {mark}%")
         return mark
     return last_mark
 
 def send_file(path):
     if not os.path.isfile(path):
-        out(f"[!] Không tìm thấy file: {path}")
+        ui.out(f"[!] Không tìm thấy file: {path}")
         return
     name = os.path.basename(path)
-    if "|" in name or len(name.encode("utf-8")) > MAX_FIELD:
-        out(f"[!] Tên file không hợp lệ (chứa '|' hoặc dài quá {MAX_FIELD} byte): {name}")
+    if "|" in name or len(name.encode("utf-8")) > state.MAX_FIELD:
+        ui.out(f"[!] Tên file không hợp lệ (chứa '|' hoặc dài quá {state.MAX_FIELD} byte): {name}")
         return
     peer = chat.get_current()          # lấy người nhận lúc gõ lệnh
     if peer is None:
-        out("[!] Chưa chat với ai")
+        ui.out("[!] Chưa chat với ai")
         return
     threading.Thread(target=_send_worker, args=(peer, path, name), daemon=True).start()
 
@@ -68,32 +64,32 @@ def _send_worker(peer, path, name):
             with open(path, "rb") as f:
                 sent, mark = 0, 0
                 while sent < size:      # gửi đúng `size` byte dù file bị sửa trong lúc gửi
-                    chunk = f.read(min(CHUNK, size - sent))
+                    chunk = f.read(min(state.CHUNK, size - sent))
                     if not chunk:
                         raise OSError("file bị thay đổi trong lúc gửi")
                     sock.sendall(chunk)
                     sent += len(chunk)
                     mark = _progress(label, sent, size, mark)
-        out(f"[*] {label} ... 100% Done.")
+        ui.out(f"[*] {label} ... 100% Done.")
     except OSError as e:               # gồm cả ConnectionError và timeout
-        out(f"[!] Gửi {name} thất bại: {e}")
+        ui.out(f"[!] Gửi {name} thất bại: {e}")
 
 def handle_incoming_file(sock, addr):
-    sender = read_until_bar(sock)
-    name = read_until_bar(sock)
-    size = read_size(sock, limit=1 << 40)
+    sender = protocol.read_until_bar(sock)
+    name = protocol.read_until_bar(sock)
+    size = protocol.read_size(sock, limit=1 << 40)
 
     base = os.path.basename(name)
     if base in ("", ".", ".."):
-        raise ProtocolError("tên file không hợp lệ")
+        raise protocol.ProtocolError("tên file không hợp lệ")
 
-    os.makedirs(DOWNLOAD_DIR, exist_ok=True)
+    os.makedirs(state.DOWNLOAD_DIR, exist_ok=True)
     part = None
 
     try:
         with tempfile.NamedTemporaryFile(
             mode="wb",
-            dir=DOWNLOAD_DIR,
+            dir=state.DOWNLOAD_DIR,
             prefix="recv-",
             suffix=".part",
             delete=False,
@@ -102,7 +98,7 @@ def handle_incoming_file(sock, addr):
             left, done, mark = size, 0, 0
 
             while left > 0:
-                data = recv_exact(sock, min(CHUNK, left))
+                data = protocol.recv_exact(sock, min(state.CHUNK, left))
                 f.write(data)
                 left -= len(data)
                 done += len(data)
@@ -111,14 +107,14 @@ def handle_incoming_file(sock, addr):
                 )
 
         with _finalize_lock:
-            target = unique_path(DOWNLOAD_DIR, base)
+            target = unique_path(state.DOWNLOAD_DIR, base)
             os.replace(part, target)
 
         saved_name = os.path.basename(target)
-        out(f"[*] Received {saved_name} from {sender} ... 100% Done.")
+        ui.out(f"[*] Received {saved_name} from {sender} ... 100% Done.")
 
-    except (OSError, ProtocolError) as e:
+    except (OSError, protocol.ProtocolError) as e:
         if part is not None and os.path.exists(part):
             os.remove(part)
-        out(f"[!] Nhận {base} thất bại: {e}")
+        ui.out(f"[!] Nhận {base} thất bại: {e}")
         raise

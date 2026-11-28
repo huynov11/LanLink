@@ -3,17 +3,16 @@
 import hashlib
 import os
 import socket
-import sys
 import tempfile
 import threading
 import unittest
 from unittest.mock import patch
 
-# Thêm _stubs vào CUỐI danh sách tìm module: file thật ở thư mục gốc (nếu có) luôn được dùng trước
-sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "_stubs"))
-
 import filetransfer
-from protocol import ProtocolError
+import protocol
+import state
+
+
 def feed(data):
     """Tạo cặp socket nối sẵn. Một thread gửi `data` vào đầu a rồi đóng; trả về đầu b để đọc."""
     a, b = socket.socketpair()
@@ -31,9 +30,11 @@ def sha256(data):
 class TestHandleIncomingFile(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        filetransfer.DOWNLOAD_DIR = self.tmp.name
+        self._old_dir = state.DOWNLOAD_DIR
+        state.DOWNLOAD_DIR = self.tmp.name
 
     def tearDown(self):
+        state.DOWNLOAD_DIR = self._old_dir
         self.tmp.cleanup()
 
     def receive(self, header, body=b""):
@@ -66,7 +67,7 @@ class TestHandleIncomingFile(unittest.TestCase):
         self.assertEqual(self.files(), ["a (1).txt", "a (2).txt", "a.txt"])
 
     def test_5_bad_size(self):
-        with self.assertRaises(ProtocolError):
+        with self.assertRaises(protocol.ProtocolError):
             self.receive("Minh|a.txt|12a|")
         self.assertEqual(self.files(), [])
 
@@ -76,31 +77,34 @@ class TestHandleIncomingFile(unittest.TestCase):
         self.assertEqual(self.files(), [])   
     def test_13_same_name_concurrently(self):
         barrier = threading.Barrier(2)
-        original_recv_exact = filetransfer.recv_exact
+        original_recv_exact = protocol.recv_exact
         errors = []
 
         def read_together(sock, n):
             # Chờ cả hai lượt mở file tạm rồi mới đọc nội dung.
-            barrier.wait(timeout=5)
+            # Patch này cũng trúng read_until_bar (đọc header từng byte, n == 1),
+            # nên chỉ chờ ở lần đọc nội dung (n == 2).
+            if n > 1:
+                barrier.wait(timeout=5)
             return original_recv_exact(sock, n)
 
         def receiver(sender_name, body):
             try:
-                self.receive(f"{sender_name}|a.txt|1|", body)
+                self.receive(f"{sender_name}|a.txt|2|", body)
             except Exception as e:
                 errors.append(f"{sender_name}: {type(e).__name__}: {e}")
 
         threads = [
             threading.Thread(
-                target=receiver, args=("Minh", b"A"), daemon=True
+                target=receiver, args=("Minh", b"AA"), daemon=True
             ),
             threading.Thread(
-                target=receiver, args=("Quan", b"B"), daemon=True
+                target=receiver, args=("Quan", b"BB"), daemon=True
             ),
         ]
 
         with patch.object(
-            filetransfer, "recv_exact", side_effect=read_together
+            protocol, "recv_exact", side_effect=read_together
         ):
             for thread in threads:
                 thread.start()
@@ -117,7 +121,7 @@ class TestHandleIncomingFile(unittest.TestCase):
         self.assertEqual(self.files(), ["a (1).txt", "a.txt"])
         self.assertCountEqual(
             [self.content(name) for name in self.files()],
-            [b"A", b"B"],
+            [b"AA", b"BB"],
         ) 
 class TestSendFile(unittest.TestCase):
     def check_send(self, name, body):
@@ -150,7 +154,7 @@ class TestSendFile(unittest.TestCase):
                         with conn:
                             conn.settimeout(5)
                             while True:
-                                chunk = conn.recv(65536)
+                                chunk = conn.recv(state.CHUNK)
                                 if not chunk:
                                     break
                                 received.extend(chunk)
@@ -183,7 +187,7 @@ class TestSendFile(unittest.TestCase):
         self.check_send("du_lieu.bin", os.urandom(1_000_000))   
 class TestSendFileValidation(unittest.TestCase):
     def setUp(self):
-        self.out_patch = patch.object(filetransfer, "out")
+        self.out_patch = patch.object(filetransfer.ui, "out")
         self.mock_out = self.out_patch.start()
         self.addCleanup(self.out_patch.stop)
 
