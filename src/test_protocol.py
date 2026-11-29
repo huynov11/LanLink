@@ -176,4 +176,77 @@ expect(PE, protocol.encode_hello, ME, "Huy", 5001, "busy", ["chat"])
 expect(PE, protocol.encode_hello, ME, "Huy", 5001, "online", [])
 expect(PE, protocol.encode_hello, ME, "a|b", 5001, "online", ["chat"])
 
+# --- frame file ---
+TID = new_id()
+a, b = pair()
+protocol.send(a, protocol.encode_file(ME, TID, "báo cáo|x.pdf".replace("|", "_"), 12345))
+assert protocol.read_until_bar(b) == "FILE2"
+assert protocol.read_file_header(b) == (ME, TID, "báo cáo_x.pdf", 12345)
+protocol.send(a, protocol.encode_file_accept(TID))
+protocol.send(a, protocol.encode_file_reject(TID, "too_large"))
+protocol.send(a, protocol.encode_file_result(TID, "ok", "ok"))
+assert protocol.read_file_reply(b) == ("FILE_ACCEPT2", TID)
+assert protocol.read_file_reply(b) == ("FILE_REJECT2", TID, "too_large")
+assert protocol.read_file_result(b) == (TID, "ok", "ok")
+a.close(); b.close()
+expect(PE, protocol.encode_file, ME, TID, "a|b", 1)
+expect(PE, protocol.encode_file, ME, TID, "", 1)
+expect(PE, protocol.encode_file, ME, TID, "x", -1)
+expect(PE, protocol.encode_file_reject, TID, "vì thích")
+expect(PE, protocol.encode_file_result, TID, "maybe", "ok")
+for bad in (f"{ME}|{TID}|a\nb|1|".encode(),             # tên file có xuống dòng
+            f"{ME}|{TID}||1|".encode(),                 # tên rỗng
+            f"{ME}|{TID}|a|-1|".encode(),               # size âm
+            f"{ME}|nope|a|1|".encode()):                # transfer_id sai
+    fails_on(bad, protocol.read_file_header)
+fails_on(f"FILE_REJECT2|{TID}|lý do lạ|".encode(), protocol.read_file_reply)
+fails_on(f"MSG2|{TID}|".encode(), protocol.read_file_reply)
+fails_on(f"FILE_RESULT2|{TID}|maybe|ok|".encode(), protocol.read_file_result)
+
+# --- frame gọi thoại trên kết nối chat ---
+CID = new_id()
+a, b = pair()
+for f in (protocol.encode_call_offer(CID, 40000, state.AUDIO_FORMAT),
+          protocol.encode_call_accept(CID, 40001, state.AUDIO_FORMAT),
+          protocol.encode_call_reject(CID, "busy"), protocol.encode_call_busy(CID),
+          protocol.encode_call_cancel(CID), protocol.encode_call_end(CID, "hangup")):
+    protocol.send(a, f)
+assert protocol.read_chat_frame(b) == ("CALL_OFFER2", CID, 40000, state.AUDIO_FORMAT)
+assert protocol.read_chat_frame(b) == ("CALL_ACCEPT2", CID, 40001, state.AUDIO_FORMAT)
+assert protocol.read_chat_frame(b) == ("CALL_REJECT2", CID, "busy")
+assert protocol.read_chat_frame(b) == ("CALL_BUSY2", CID)
+assert protocol.read_chat_frame(b) == ("CALL_CANCEL2", CID)
+assert protocol.read_chat_frame(b) == ("CALL_END2", CID, "hangup")
+a.close(); b.close()
+fails_on(f"CALL_OFFER2|{CID}|0|pcm|".encode())
+fails_on(f"CALL_OFFER2|{CID}|5000|PCM 16|".encode())
+fails_on(f"CALL_END2|{CID}|chán|".encode())
+expect(PE, protocol.encode_call_offer, CID, 70000, "pcm")
+
+# --- gói âm thanh UDP (nhị phân) ---
+pcm = bytes(range(256)) * 2 + bytes(128)
+pkt = protocol.encode_media(CID, 2 ** 32 + 5, 7, pcm)            # seq quay vòng
+assert len(pkt) == protocol.MEDIA_HEADER + len(pcm) == 30 + 640
+assert protocol.parse_media(pkt) == (CID, 5, 7, pcm)
+for bad in (pkt[:29], b"XX" + pkt[2:], pkt[:2] + b"\x02" + pkt[3:], pkt[:-1], pkt + b"x",
+            pkt + bytes(state.MAX_DATAGRAM)):
+    expect(PE, protocol.parse_media, bad)
+
+# --- tap cho inspector: thấy đúng frame gửi và nhận ---
+seen = []
+protocol.tap = lambda *a: seen.append(a)
+a, b = pair()
+protocol.send(a, protocol.encode_msg(MID, "hi"))
+protocol.read_chat_frame(b)
+protocol.send(a, protocol.encode_hi(ME, "Huy"))
+protocol.read_hi(b)
+protocol.tap = lambda *a: 1 / 0                                  # tap lỗi không làm hỏng việc gửi
+protocol.send(a, protocol.encode_bye())
+assert protocol.read_chat_frame(b) == ("BYE2",)
+protocol.tap = None
+a.close(); b.close()
+assert [(s[0], s[1], s[3]) for s in seen] == [
+    ("TCP", "TX", protocol.encode_msg(MID, "hi")), ("TCP", "RX", protocol.encode_msg(MID, "hi")),
+    ("TCP", "TX", protocol.encode_hi(ME, "Huy")), ("TCP", "RX", protocol.encode_hi(ME, "Huy"))]
+
 print("test_protocol: OK")
