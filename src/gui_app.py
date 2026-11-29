@@ -225,4 +225,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # chạy qua module "gui_app" (không phải "__main__"), nếu không gui_main import ra bản thứ 2 có bridge = None
+    import gui_app
+    sys.exit(gui_app.main())

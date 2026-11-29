@@ -26,6 +26,11 @@ import voice
 
 SHOTS = sys.argv[sys.argv.index("--shots") + 1] if "--shots" in sys.argv else None
 
+# cổng discovery riêng: LANLink thật đang mở trên máy (cổng 9999) không lọt vào danh sách peer của test
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as _s:
+    _s.bind(("", 0))
+    state.UDP_PORT = _s.getsockname()[1]
+
 
 class FakeIO:
     def __init__(self):
@@ -411,4 +416,35 @@ state.PEER_TIMEOUT = 10
 
 app.quit()
 assert chat._srv is None and not storage.is_open()
+
+# --- 18. chạy đúng kiểu người dùng: `python gui_app.py` (file là __main__), đăng ký -> vào cửa sổ chính ---
+import subprocess  # noqa: E402
+LAUNCH = r"""
+import os, sys, runpy
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication
+qapp = QApplication([])
+def drive():
+    try:
+        w = next(x for x in QApplication.topLevelWidgets() if type(x).__name__ == "LoginWindow")
+        w.show_tab(1)
+        w.r_user.setText("chaythat"); w.r_name.setText("Chay That")
+        w.r_pass.setText("matkhau123"); w.r_pass2.setText("matkhau123")
+        w.do_register()
+        ok = any(type(x).__name__ == "MainWindow" for x in QApplication.topLevelWidgets())
+        print("LAUNCH_OK" if ok else "LAUNCH_FAIL " + w.error.text(), flush=True)
+        w.app.quit()
+    except BaseException:
+        import traceback; traceback.print_exc()
+        os._exit(1)
+QTimer.singleShot(300, drive)
+sys.argv = ["gui_app.py", "--data", sys.argv[1], "--broadcast", "127.255.255.255"]
+runpy.run_path("gui_app.py", run_name="__main__")
+"""
+r = subprocess.run([sys.executable, "-c", LAUNCH, tempfile.mkdtemp(prefix="lanlink-launch-")],
+                   cwd=os.path.dirname(os.path.abspath(__file__)), capture_output=True, text=True,
+                   encoding="utf-8", errors="replace", timeout=60,
+                   env=dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONIOENCODING="utf-8"))
+assert "LAUNCH_OK" in r.stdout, r.stdout + r.stderr
+
 print("test_gui: OK" + (f" (ảnh: {SHOTS})" if SHOTS else ""))
