@@ -48,8 +48,8 @@ python src/gui_app.py --data data/huy --name Huy [--port 5000] [--broadcast 127.
 gui_*.py ──► chat, filetransfer, discovery, storage, monitor, inspector, events, state
 chat.py  ──► filetransfer (giao kết nối FILE2), protocol, storage, events, state
 filetransfer.py, discovery.py, monitor.py ──► protocol, events, state
-storage.py ──► state        inspector.py ──► protocol, events
-protocol.py, events.py, state.py ──► (không import file nào của dự án)
+storage.py, protocol.py ──► state (chỉ lấy hằng số)        inspector.py ──► protocol, events
+events.py, state.py ──► (không import file nào của dự án)
 ```
 `filetransfer` **không** import `chat` (người nhận được truyền vào hàm) → hết import vòng tròn của V1.
 
@@ -208,7 +208,7 @@ Thay `ui.out` của V1. Module mạng gọi `events.emit(kind, **data)`; GUI đ�
 | `protocol_event` | `t`, `transport`, `dir` (`TX/RX`), `peer`, `type`, `header_len`, `payload_len`, `preview` | inspector |
 | `service_error` | `where`, `message` | mọi module |
 
-Inspector **không** làm protocol import nó: `protocol.py` có biến `tap = None`; nếu khác `None` thì mỗi frame gửi/nhận gọi `tap(...)`. `inspector.start()` gán `protocol.tap`.
+Inspector **không** làm protocol import nó: `protocol.py` có biến `tap = None`; nếu khác `None` thì `protocol.send(...)` và các hàm `read_*`/`parse_hello` gọi `tap(...)` cho mỗi frame. `inspector.start()` gán `protocol.tap` (M5).
 
 ---
 
@@ -219,8 +219,11 @@ Inspector **không** làm protocol import nó: `protocol.py` có biến `tap = N
 |---|---|
 | `ProtocolError` | dữ liệu sai định dạng |
 | `recv_exact`, `read_until_bar`, `read_size` | giữ từ V1 |
+| `valid_id(s)`, `valid_name(s)` → `bool` | kiểm tra ID / tên hiển thị (discovery, gui dùng lại) |
 | `read_id(sock)`, `read_name(sock)` | đọc + kiểm tra trường ID / tên |
-| `encode_hi(uid, name)`, `encode_msg(mid, text)`, `encode_ack(mid)`, `encode_ping(pid)`, `encode_pong(pid)`, `encode_bye()` → `bytes` | đóng gói, **không** gửi (chat gửi trong `send_lock`) |
+| `read_hi(sock) -> (uid, name)` | đọc cả frame `HI2` (bên mở đọc câu trả lời) |
+| `encode_hi(uid, name)`, `encode_msg(mid, text)`, `encode_ack(mid)`, `encode_ping(pid)`, `encode_pong(pid)`, `encode_bye()` → `bytes` | đóng gói, **không** gửi |
+| `send(sock, frame, lock=None)` | `sendall` một frame (trong `lock` nếu có); lỗi → `ConnectionError`. Chỗ duy nhất ghi socket chat |
 | `read_chat_frame(sock)` → `("MSG2", mid, text)` \| `("ACK2", mid)` \| `("PING2", pid)` \| `("PONG2", pid)` \| `("BYE2",)` | sau frame `HI2` |
 | `encode_hello(...)` / `parse_hello(data: bytes) -> dict` | UDP |
 | `encode_file(...)`, `read_file_header(sock)`, `encode_file_reply(...)`, `read_file_reply(sock)` | M4 |
