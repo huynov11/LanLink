@@ -4,13 +4,13 @@ Tài liệu này chốt những chỗ các module chạm vào nhau ở bản 2.0
 Phạm vi tính năng và lý do thiết kế xem `LANLink_2.0_SCOPE.md`; tài liệu này là **luật để code theo**, ngắn hơn và cụ thể hơn.
 
 - Làm trên nhánh `v2` → repo `huynov11/LanLink`. Bản CLI 1.0 giữ ở tag `v1.0-cli` (repo `socket-MMT`), **không** tương thích với V2.
-- Trạng thái mỗi mục: **Chốt** = code theo đúng như ghi; **Mở** = chốt khi tới milestone đó, sửa tài liệu này trước rồi mới code.
+- Mọi mục dưới đây đã **Chốt** và đã có code + test (M1–M7). Muốn đổi: sửa tài liệu này trước rồi mới sửa code.
 
 ---
 
-## 0. Cấu trúc dự án — Chốt
+## 0. Cấu trúc dự án
 
-Giữ `src/` **phẳng** như V1 (không package, không `__init__.py`): ít đổi import, test cũ chạy cùng một kiểu `python src/test_x.py`.
+Giữ `src/` **phẳng** như V1 (không package, không `__init__.py`): ít đổi import, test chạy cùng một kiểu `python src/test_x.py`.
 
 ```
 LanLink/
@@ -18,54 +18,66 @@ LanLink/
 ├── src/
 │   ├── state.py          hằng số + dữ liệu runtime dùng chung + state.lock
 │   ├── events.py         phát/nhận sự kiện (thay ui.out của V1)
-│   ├── protocol.py       đóng gói / đọc frame V2, kiểm tra dữ liệu
+│   ├── protocol.py       đóng gói / đọc frame V2, kiểm tra dữ liệu, điểm móc inspector (tap)
 │   ├── discovery.py      UDP HELLO2, danh sách peer, timeout
-│   ├── chat.py           acceptor, worker, kết nối chat, ACK, PING/PONG
+│   ├── chat.py           acceptor, worker, kết nối chat, ACK, PING/PONG, chuyển CALL_* cho voice
 │   ├── filetransfer.py   kết nối file, accept/reject, tiến độ, hủy
-│   ├── storage.py        SQLite: hồ sơ, lịch sử tin, metadata file        (M3)
-│   ├── auth.py           đăng ký / đăng nhập cục bộ                         (M6, Mở)
-│   ├── monitor.py        RTT, thông lượng                                   (M5)
-│   ├── inspector.py      log frame TX/RX                                    (M5)
-│   ├── voice.py          gọi thoại                                          (M7, Mở)
-│   ├── gui_app.py        file chạy chính: đọc tham số, khởi động, Qt loop
-│   ├── gui_*.py          các màn hình (gui_main.py, gui_transfer.py, ...)
+│   ├── storage.py        SQLite: tài khoản, cài đặt, peer đã biết, tin, lịch sử file, lịch sử gọi
+│   ├── auth.py           đăng ký / đăng nhập / đổi mật khẩu cục bộ (scrypt)
+│   ├── monitor.py        RTT, biến động RTT, % probe timeout, thông lượng
+│   ├── inspector.py      bộ đệm vòng các frame TX/RX
+│   ├── voice.py          gọi thoại 1-1: báo hiệu CALL_*, âm thanh UDP, bộ đệm jitter
+│   ├── gui_app.py        file chạy chính: tham số, Bridge, run_bg, bật/tắt phiên
+│   ├── gui_theme.py      màu dark/light + Qt stylesheet
+│   ├── gui_widgets.py    avatar, biểu đồ đường, thẻ số liệu, hàm định dạng
+│   ├── gui_login.py      đăng nhập / đăng ký
+│   ├── gui_main.py       cửa sổ chính, trang chat, tray, thông báo, hộp thoại nhận file
+│   ├── gui_transfer.py   Trung tâm truyền file + thẻ file dùng chung với chat
+│   ├── gui_monitor.py · gui_inspector.py · gui_settings.py · gui_call.py
 │   └── test_*.py
-├── data/                 dữ liệu runtime mỗi instance (SQLite, avatar) — gitignore
-├── downloads/            file nhận — gitignore
+├── data/                 dữ liệu mỗi instance (lanlink.db, gui.ini, avatars/, downloads/) — gitignore
 └── docs/  CONTRACT.md (V1) · CONTRACT_V2.md · LANLink_2.0_SCOPE.md · assets/
 ```
 `lanchat.py` và `ui.py` của V1 **bị bỏ** trên nhánh `v2` (CLI nằm ở tag `v1.0-cli`).
 
 **Chạy** (từ gốc repo):
 ```
-python src/gui_app.py --data data/huy --name Huy [--port 5000] [--broadcast 127.255.255.255]
+python src/gui_app.py --data data/huy [--port 5000] [--broadcast 127.255.255.255]
 ```
-- `--data`: thư mục dữ liệu riêng của instance. Lần đầu chạy sẽ tạo `user_id` và lưu lại; lần sau đọc lại nên **ID không đổi**. Test 2 instance trên 1 máy: mỗi instance một `--data` và một `--port`.
-- `--name`: tên hiển thị, chỉ cần lần đầu (đổi sau trong Settings). Khi có `auth.py` (M6) thì thay bằng màn hình đăng nhập.
+- `--data`: thư mục dữ liệu riêng của instance (DB, file nhận, avatar). Khóa bằng `lanlink.lock`: 2 cửa sổ không dùng chung 1 thư mục.
+- Tên hiển thị và `user_id` lấy từ **tài khoản** (màn hình đăng nhập/đăng ký), không còn tham số `--name`.
+- `--port`: bỏ trống → lấy cổng trống đầu tiên từ 5000 (2 cửa sổ trên 1 máy không cần tự chọn cổng).
+- `--broadcast 127.255.255.255`: test nhiều cửa sổ trên 1 máy không có mạng.
+- Thư mục nhận file mặc định `downloads/` **tính theo `--data`** (ví dụ `data/huy/downloads`).
 
 **Ai import ai**
 ```
-gui_*.py ──► chat, filetransfer, discovery, storage, monitor, inspector, events, state
-chat.py  ──► filetransfer (giao kết nối FILE2), protocol, storage, events, state
-filetransfer.py, discovery.py, monitor.py ──► protocol, events, state
-storage.py, protocol.py ──► state (chỉ lấy hằng số)        inspector.py ──► protocol, events
+gui_*.py      ──► mọi module bên dưới
+voice.py      ──► chat, protocol, storage, events, state
+monitor.py    ──► chat, protocol, events, state
+chat.py       ──► filetransfer (giao kết nối FILE2), protocol, storage, events, state
+filetransfer.py ──► protocol, storage, events, state
+discovery.py, inspector.py ──► protocol, events, state
+auth.py       ──► protocol, storage
+storage.py, protocol.py ──► state (protocol chỉ lấy hằng số; storage không import file nào của dự án)
 events.py, state.py ──► (không import file nào của dự án)
 ```
-`filetransfer` **không** import `chat` (người nhận được truyền vào hàm) → hết import vòng tròn của V1.
+Không có import vòng: `filetransfer` không import `chat`; `chat` gọi `monitor`/`voice` qua 2 biến móc `chat.on_pong`, `chat.on_call` (monitor/voice tự gán khi `start()`).
 
 **Quy tắc**
-1. Import module rồi gọi qua tên module (`import chat` → `chat.send_text(...)`), không `from chat import ...`.
+1. Import module rồi gọi qua tên module (`import chat` → `chat.send_text(...)`), không `from chat import ...` (trừ widget của `gui_widgets`).
 2. Hằng số chỉ khai báo trong `state.py`.
 3. Import một file không mở socket, không chạy thread, không mở DB.
 4. Module mạng **không** biết đến Qt và **không** `print`: mọi thông báo đi qua `events.emit(...)`.
-5. GUI **không** gọi hàm mạng/DB chậm trên thread GUI: đưa vào `gui_app.run_bg(fn, *args)` (1 thread lệnh, chạy tuần tự).
+5. Hàm có thể **chặn** (kết nối TCP, gửi tin, gọi) chạy qua `gui_app.run_bg(fn, *args)`.
+   Truy vấn SQLite ngắn (tải lịch sử, lưu cài đặt) được gọi thẳng trên thread GUI — DB cục bộ, mỗi lệnh vài ms.
 
 ---
 
-## 1. Môi trường & hằng số — Chốt
+## 1. Môi trường & hằng số
 
-- Python 3.11 (máy dev). Thư viện ngoài: `PySide6` (ghi version cụ thể vào `requirements.txt` khi cài thử được). `sounddevice` chỉ thêm ở M7.
-- Thư viện chuẩn: `socket`, `threading`, `queue`, `sqlite3`, `uuid`, `hashlib`, `secrets`, `time`, `os`, `argparse`.
+- Python 3.11. Thư viện ngoài (ghi trong `requirements.txt`): `PySide6==6.12.0` (GUI), `sounddevice==0.5.6` (micro/loa; thiếu thì vẫn chạy, chỉ tắt gọi thoại).
+- Thư viện chuẩn: `socket`, `threading`, `queue`, `sqlite3`, `uuid`, `hashlib`, `hmac`, `secrets`, `struct`, `time`, `os`, `argparse`.
 
 | Hằng số | Giá trị | Ghi chú |
 |---|---|---|
@@ -76,23 +88,30 @@ events.py, state.py ──► (không import file nào của dự án)
 | `CONNECT_TIMEOUT` | 3 s | |
 | `HEADER_TIMEOUT` | 10 s | kết nối mới phải gửi xong frame đầu trong thời gian này |
 | `MAX_FIELD` | 255 byte | một trường header |
+| `MAX_NAME` | 32 ký tự | tên hiển thị |
 | `MAX_MSG` | 65536 byte | nội dung một tin |
 | `MAX_DATAGRAM` | 1200 byte | gói UDP tối đa |
 | `CHUNK` | 65536 byte | khối gửi file |
 | `MAX_FILE_SIZE` | 2 GiB | file lớn hơn → `FILE_REJECT2 ... too_large` |
-| `ACCEPT_TIMEOUT` | 30 s | chờ người nhận bấm Nhận/Từ chối |
+| `ACCEPT_TIMEOUT` / `RESULT_TIMEOUT` | 30 s / 30 s | chờ người nhận bấm Nhận / chờ `FILE_RESULT2` |
 | `PROBE_INTERVAL` / `PROBE_TIMEOUT` | 1 s / 3 s | monitor |
-| `DOWNLOAD_DIR` | `downloads/` | đề bài |
+| `MAX_WORKERS` | 64 | kết nối đang xử lý cùng lúc; quá → đóng ngay |
+| `MAX_INSPECTOR_EVENTS` | 2000 | bộ đệm vòng của inspector |
+| `CALL_RING_TIMEOUT` / `MEDIA_IDLE_TIMEOUT` | 30 s / 5 s | đổ chuông / không còn gói âm thanh |
+| `AUDIO_FORMAT` | `pcm16le-16000-mono-20ms` | 320 mẫu = 640 byte mỗi khung |
+| `JITTER_PREBUFFER` / `JITTER_MAX` | 3 / 10 khung | 60 ms / 200 ms |
+| `DOWNLOAD_DIR` | `downloads/` | đề bài (tính theo `--data`) |
 
 **Định danh**
-- `user_id`: UUID4 dạng chuẩn chữ thường có gạch, 36 ký tự (`str(uuid.uuid4())`). **Mọi dict và bảng đều lấy khóa theo `user_id`**, không theo tên, không theo IP.
-- Tên hiển thị: 1–32 ký tự, không chứa `|`, CR, LF hay ký tự điều khiển. **Được trùng** giữa các máy; GUI hiện thêm 4 ký tự đầu của ID khi trùng.
+- `user_id`: UUID4 dạng chuẩn chữ thường có gạch, 36 ký tự. **Mọi dict và bảng đều lấy khóa theo `user_id`**, không theo tên, không theo IP. Tạo khi đăng ký tài khoản, không đổi khi đổi tên.
+- Tên hiển thị: 1–32 ký tự, không chứa `|`, CR, LF hay ký tự điều khiển. **Được trùng** giữa các máy.
+- Username (đăng nhập cục bộ): `[a-z0-9_.-]{3,32}`, không bao giờ gửi qua mạng.
 - Trạng thái: `online` | `away`.
-- ID khác (`message_id`, `transfer_id`, `probe_id`): cùng dạng UUID4.
+- ID khác (`message_id`, `transfer_id`, `probe_id`, `call_id`): cùng dạng UUID4.
 
 ---
 
-## 2. Quy tắc chung của frame V2 — Chốt
+## 2. Quy tắc chung của frame V2
 
 - Mọi trường header là UTF-8, **kết thúc bằng `|`** (kể cả trường cuối, kể cả gói UDP).
 - Trường không được rỗng (trừ khi ghi rõ), không dài quá `MAX_FIELD` byte, không chứa CR/LF.
@@ -104,25 +123,25 @@ events.py, state.py ──► (không import file nào của dự án)
 
 ---
 
-## 3. UDP discovery — Chốt
+## 3. UDP discovery
 
 ```
 HELLO2|<user_id>|<display_name>|<tcp_port>|<status>|<caps>|
-ví dụ: HELLO2|3f2b...-...|Huy|5001|online|chat,file|
+ví dụ: HELLO2|3f2b...-...|Huy|5001|online|chat,file,monitor,voice|
 ```
-- `caps`: các token ASCII nối bằng `,` trong số `chat,file,monitor,voice` (chỉ khai cái đã làm được).
-- Gửi mỗi 3 s và **ngay khi** đổi status/tên. Socket: `SO_REUSEADDR` + `SO_BROADCAST`, bind `""`.
-- Nhận: gói sai hoặc dài quá `MAX_DATAGRAM` → bỏ qua im lặng. IP lấy từ `recvfrom`, không tin IP trong gói.
-- `user_id` của chính mình → bỏ qua. (Cùng ID mà khác port → phát `service_error` "trùng ID", không gộp.)
+- `caps`: token ASCII nối bằng `,` trong số `chat,file,monitor,voice`. `voice` chỉ có khi máy mở được micro + loa.
+- Gửi mỗi 3 s và **ngay khi** đổi status/tên/thiết bị âm thanh. Socket: `SO_REUSEADDR` + `SO_BROADCAST`. Broadcast mặc định gửi riêng qua từng card mạng (giữ cách V1).
+- Nhận: gói sai hoặc dài quá `MAX_DATAGRAM` → bỏ qua im lặng. IP lấy từ `recvfrom`, không tin IP trong gói. 1 peer nghe từ nhiều IP → giữ IP ổn định, ưu tiên IP cùng LAN.
+- `user_id` của chính mình → bỏ qua. Cùng ID mà khác port → `service_error` "trùng ID" (1 lần), không gộp.
 - Peer mới → `peer_online`; đổi tên/status/endpoint → `peer_updated`; quá `PEER_TIMEOUT` → xóa khỏi `state.peers` + `peer_offline`.
 - Chỉ quảng bá **sau khi** TCP listener đã bind thành công.
 
 ---
 
-## 4. TCP — Chốt (trừ mục 4.4)
+## 4. TCP
 
 Frame đầu tiên của kết nối quyết định loại: `HI2` = chat, `FILE2` = file, khác → đóng.
-Worker đặt `HEADER_TIMEOUT` khi đọc frame đầu; acceptor không đọc gì, chỉ giao socket cho worker.
+Worker đặt `HEADER_TIMEOUT` khi đọc frame đầu; acceptor không đọc gì, chỉ giao socket cho worker (tối đa `MAX_WORKERS`).
 
 ### 4.1 Kết nối chat (mỗi cặp peer một kết nối, hai chiều)
 ```
@@ -133,14 +152,16 @@ MSG2|<message_id>|<length>|<length byte UTF-8>     length ≤ MAX_MSG
 ACK2|<message_id>|                                 bên nhận trả SAU KHI đã lưu tin
 PING2|<probe_id>|                                  monitor
 PONG2|<probe_id>|                                  trả ngay khi nhận PING2
-BYE2|                                              /leave hoặc thoát
+CALL_*2 ...                                        báo hiệu gọi thoại (mục 4.4)
+BYE2|                                              ngắt kết nối hoặc thoát
 ```
 - A kiểm tra `B_user_id` trả về đúng ID mong đợi (lấy từ discovery); sai → đóng, báo lỗi.
 - B kiểm tra `A_user_id` không phải ID của mình.
-- **Kết nối trùng:** giữ kết nối do bên có `user_id` nhỏ hơn (so chuỗi) **mở**; cùng một bên mở lại thì kết nối mới thay kết nối cũ. Dọn theo đúng đối tượng socket (`is`), như `_register`/`_drop` ở V1.
-- **Ghi socket:** mỗi kết nối có `send_lock` riêng; mọi frame (MSG2, ACK2, PING2, PONG2, BYE2) gửi bằng **một** `sendall` trong `send_lock`. Không giữ `state.lock` khi gửi.
-- **Trạng thái tin gửi:** `pending` (đã tạo, chưa gửi) → `sent` (sendall xong) → `delivered` (nhận ACK2). Lỗi gửi → `failed`. Không bao giờ tự đánh `delivered` khi chưa có ACK2.
-- **Tin nhận:** nếu `message_id` đã có → không lưu lại, vẫn trả ACK2 (bên kia gửi lại do mất ACK).
+- **Kết nối trùng:** giữ kết nối do bên có `user_id` nhỏ hơn (so chuỗi) **mở**; cùng một bên mở lại thì kết nối mới thay kết nối cũ. Dọn theo đúng đối tượng `Conn` (`is`).
+- **Ghi socket:** mỗi kết nối có `send_lock` riêng; mọi frame gửi bằng **một** `protocol.send()` trong `send_lock`. Không giữ `state.lock` khi gửi.
+- **Trạng thái tin gửi:** `pending` → `sent` (sendall xong) → `delivered` (nhận ACK2). Lỗi → `failed`. Trạng thái **không đi lùi** (ACK2 tới trước khi kịp đánh `sent` vẫn giữ `delivered`). Gửi lại tin `failed` dùng **cùng** `message_id`.
+- **Tin nhận:** nếu `message_id` đã có → không lưu lại, vẫn trả ACK2. Lưu DB lỗi → **không** ACK.
+- Khởi động lại app: tin còn `pending` → `failed` (không còn thread nào gửi).
 
 ### 4.2 Kết nối file (mỗi file một kết nối riêng)
 ```
@@ -150,130 +171,163 @@ R → S   FILE_ACCEPT2|<transfer_id>|
 S → R   <size> byte thô
 R → S   FILE_RESULT2|<transfer_id>|<ok|error>|<reason>|
 ```
-- R chỉ nhận file từ `sender_id` đang có trong `state.peers` và đúng IP của peer đó.
-- `size` ≤ `MAX_FILE_SIZE`. `filename` qua `os.path.basename`; từ chối nếu rỗng, `.`, `..`, chứa `/ \ :`, tên thiết bị Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1–9`, `LPT1–9`), hoặc kết thúc bằng dấu chấm/khoảng trắng.
+- R chỉ nhận file từ `sender_id` đang có trong `state.peers` (hoặc đang có kết nối chat) **và** đúng IP đó; sai → `invalid`, không hỏi người dùng.
+- `size` ≤ `MAX_FILE_SIZE` (sai → `too_large`); ổ đĩa không đủ chỗ → `io_error`.
+- `filename`: từ chối nếu rỗng, `.`, `..`, chứa `/ \ : * ? " < > |` hay ký tự điều khiển, tên thiết bị Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1–9`, `LPT1–9`), kết thúc bằng dấu chấm/khoảng trắng, dài quá `MAX_FIELD` byte.
 - R hỏi người dùng (sự kiện `file_offer`), quá `ACCEPT_TIMEOUT` → `FILE_REJECT2|...|timeout|`.
-- R ghi `downloads/recv-<transfer_id>.part`, nhận đủ mới đổi tên; trùng tên → `tên (1).ext`. Lỗi/hủy → xóa `.part`.
-- S chỉ báo **completed** khi nhận `FILE_RESULT2 ok`; mất kết nối trước đó → `unconfirmed`.
-- **Hủy:** bên nào hủy thì `shutdown` + `close` socket; bên kia thấy đứt kết nối → `failed`/`cancelled`.
-- `reason`: một trong `ok, rejected, timeout, too_large, invalid, io_error, cancelled`.
+- R ghi `<download_dir>/recv-<transfer_id>.part`, nhận đủ mới đổi tên; trùng tên → `tên (1).ext` (giữ chỗ bằng `open(path, "x")` nên 2 file cùng tên nhận cùng lúc không đè nhau). Lỗi/hủy → xóa `.part`.
+- S chỉ báo **completed** khi nhận `FILE_RESULT2 ok`; gửi hết byte mà không có kết quả → `unconfirmed`.
+- **Hủy:** bên nào hủy thì `shutdown` socket; bên kia thấy đứt kết nối → `failed`/`cancelled`.
+- Trạng thái transfer: `queued → connecting → waiting` (S) / `offered` (R) `→ transferring → verifying → completed | failed | rejected | cancelled | unconfirmed`.
 
 ### 4.3 Giá trị kiểm tra — tóm tắt
 | Trường | Giới hạn |
 |---|---|
 | `length` (MSG2) | 0 … `MAX_MSG` |
-| `size` (FILE2) | 0 … `MAX_FILE_SIZE` |
-| `tcp_port` | 1 … 65535 |
-| loại frame trên kết nối chat | chỉ `MSG2, ACK2, PING2, PONG2, BYE2` (+ `CALL_*` từ M7) |
+| `size` (FILE2) | 0 … `MAX_FILE_SIZE` (frame chấp nhận tới 10^15, filetransfer kiểm tra giới hạn thật) |
+| `tcp_port`, `udp_port` | 1 … 65535 |
+| loại frame trên kết nối chat | `MSG2, ACK2, PING2, PONG2, BYE2, CALL_OFFER2, CALL_ACCEPT2, CALL_REJECT2, CALL_BUSY2, CALL_CANCEL2, CALL_END2` |
+| `reason` | `ok, rejected, timeout, too_large, invalid, io_error, cancelled, busy, unsupported, hangup, lost` |
 
-### 4.4 Gọi thoại — Mở (M7)
-Dành sẵn tên frame trên kết nối chat: `CALL_OFFER2, CALL_ACCEPT2, CALL_REJECT2, CALL_BUSY2, CALL_CANCEL2, CALL_END2`; âm thanh đi UDP unicast cổng động, không dùng 9999. Chi tiết theo `LANLink_2.0_SCOPE.md` §7.3, chốt khi tới M7. Trước M7, nhận `CALL_*` → coi như frame lạ.
+### 4.4 Gọi thoại
+Báo hiệu đi trên kết nối chat (tin cậy):
+```
+A → B   CALL_OFFER2|<call_id>|<udp_port của A>|<format>|
+B → A   CALL_ACCEPT2|<call_id>|<udp_port của B>|<format>|      hoặc
+        CALL_REJECT2|<call_id>|<reason>|   CALL_BUSY2|<call_id>|
+A → B   CALL_CANCEL2|<call_id>|                                 A hủy khi đang đổ chuông / hết 30 s
+↔       CALL_END2|<call_id>|<reason>|                           hangup | lost | io_error | unsupported
+```
+Âm thanh đi **UDP unicast** giữa 2 cổng động (không dùng 9999), mỗi gói 1 khung 20 ms:
+```
+header 30 byte (struct "!2sBB16sIIH"): magic "LL" | version 1 | type 1 | call_id (16 byte) | seq | timestamp | payload_len
+payload 640 byte PCM16 little-endian, mono, 16 kHz
+```
+- Chỉ **1** cuộc gọi mỗi instance; đang bận → `CALL_BUSY2`. `format` khác `AUDIO_FORMAT` hoặc không có micro/loa → `CALL_REJECT2 ... unsupported`.
+- Micro chỉ mở **sau khi** đã chấp nhận. Không ghi âm, không lưu âm thanh.
+- Bên nhận chỉ nhận gói đúng `call_id` **và** đúng IP/cổng của peer; gói khác bị đếm `bad` và bỏ.
+- Tắt micro vẫn gửi khung im lặng (seq liên tục). Mất gói → phát im lặng, không gửi lại. Bộ đệm jitter tối đa `JITTER_MAX` khung: đầy thì bỏ khung cũ nhất để độ trễ không tăng mãi.
+- Không nhận gói âm thanh quá `MEDIA_IDLE_TIMEOUT` hoặc kết nối chat đóng → kết thúc với `lost`.
+- Lịch sử cuộc gọi lưu trong bảng `call_history`.
 
 ---
 
-## 5. Dữ liệu runtime – `state.py` — Chốt
+## 5. Dữ liệu runtime – `state.py`
 
 Một lock: `state.lock`. Mọi đọc/ghi các biến dưới đây nằm trong `with state.lock:`; **không** gửi/nhận socket, truy vấn DB hay `events.emit` khi đang giữ lock (copy ra rồi thả lock).
 
 | Biến | Kiểu | Module ghi |
 |---|---|---|
-| `me` | `{"user_id", "name", "port", "status"}` | gui_app (khởi động), discovery (status) |
+| `me` | `{"user_id", "name", "port", "status", "caps"}` | gui_app (đăng nhập), discovery (status/tên), gui_settings (caps khi đổi thiết bị âm thanh) |
 | `peers` | `user_id → {"name", "ip", "port", "status", "caps", "last_seen"(monotonic)}` | discovery |
-| `chats` | `user_id → Conn` (đối tượng có `sock`, `send_lock`, `opener_id`) | chat |
-| `current` | `user_id` hoặc `None`: cuộc trò chuyện đang mở trên GUI | chat |
+| `chats` | `user_id → chat.Conn` (`sock`, `send_lock`, `opener`, `ip`) | chat |
+| `current` | `user_id` hoặc `None`: cuộc trò chuyện **đang thật sự được xem** | chat (`set_current`, GUI gọi) |
 | `unread` | `user_id → int` | chat |
-| `transfers` | `transfer_id → {"peer_id", "name", "size", "done", "dir", "status", "sock"}` | filetransfer |
+| `transfers` | `transfer_id → dict` (mục 4.2 + `sock`, `cancel`, `answer`, `answered`) | filetransfer |
+| `traffic` | `user_id → [tx_bytes, rx_bytes]` payload ứng dụng | chat, filetransfer (`state.add_traffic`) |
+| `download_dir` | đường dẫn thư mục nhận file | gui_app, gui_settings |
 
-Lịch sử tin **không** nằm trong `state`: trước M3 giữ trong `chat` (RAM), từ M3 nằm trong SQLite (`storage`). Một tin luôn có dạng:
+`state.reset()` xóa toàn bộ khi đăng xuất. Tin nhắn luôn có dạng:
 ```
 {"id", "peer_id", "dir": "in"|"out", "text", "ts"(epoch UTC, float), "status"}
 ```
 
 ---
 
-## 6. Sự kiện – `events.py` — Chốt
+## 6. Sự kiện – `events.py`
 
-Thay `ui.out` của V1. Module mạng gọi `events.emit(kind, **data)`; GUI đăng ký `events.subscribe(fn)` và tự chuyển sang thread GUI (Qt signal, queued). `emit` an toàn đa thread, không chặn, không ném lỗi ra ngoài.
+Module mạng gọi `events.emit(kind, **data)`; GUI đăng ký 1 lần (`gui_app._forward`) và chuyển sang thread GUI bằng Qt signal (queued). `emit` an toàn đa thread, không chặn, nuốt lỗi của người nghe.
 
 | `kind` | `data` | Ai phát |
 |---|---|---|
-| `peer_online` / `peer_updated` / `peer_offline` | `peer_id`, `peer` (bản copy) | discovery |
+| `peer_online` / `peer_updated` | `peer_id`, `peer` (bản copy) | discovery |
+| `peer_offline` | `peer_id` | discovery |
 | `connection_changed` | `peer_id`, `state` (`connecting/connected/closed/failed`), `reason` | chat |
-| `message_received` | `msg` (dict mục 5) | chat |
+| `message_added` | `msg` (dict mục 5) — cả tin đến và tin mình vừa tạo | chat |
 | `message_status` | `msg_id`, `peer_id`, `status` | chat |
 | `unread_changed` | `peer_id`, `count` | chat |
-| `file_offer` | `transfer_id`, `peer_id`, `name`, `size` | filetransfer |
-| `transfer_updated` | `transfer_id`, `done`, `size`, `status`, `speed` (B/s) | filetransfer (tối đa ~5 lần/s mỗi transfer) |
-| `monitor_sample` | `peer_id`, `rtt_ms`, `tx_bps`, `rx_bps`, `t` | monitor |
-| `protocol_event` | `t`, `transport`, `dir` (`TX/RX`), `peer`, `type`, `header_len`, `payload_len`, `preview` | inspector |
-| `service_error` | `where`, `message` | mọi module |
+| `file_offer` | `transfer_id`, `peer_id`, `name`, `size`, `ip` | filetransfer |
+| `transfer_updated` | `transfer` = `{id, peer_id, dir, name, size, done, status, reason, speed(B/s), path, ts}` | filetransfer (tối đa 5 lần/s mỗi transfer) |
+| `monitor_sample` | `sample` = `{peer_id, t, rtt_ms, rtt_avg, rtt_var, timeout_pct, tx_bps, rx_bps, stale, tx_total, rx_total}` (thiếu dữ liệu → `None`) | monitor (1 lần/s mỗi peer có kết nối) |
+| `protocol_event` | `event` = `{id, t, transport, dir, peer, type, header_len, payload_len, total, hex, text, hidden}` | inspector |
+| `call_state` | `call` = `{id, peer_id, dir, state(ringing_out/ringing_in/active/ended), reason, mute, started, connected}` | voice |
+| `call_stats` | `stats` = `{id, level_in, level_out, sent, recv, lost, late, dup, buffer, duration}` | voice (2 lần/s khi đang gọi) |
+| `service_error` | `where`, `message` | mọi module; lỗi trong `run_bg` có `where` = tên hàm |
 
-Inspector **không** làm protocol import nó: `protocol.py` có biến `tap = None`; nếu khác `None` thì `protocol.send(...)` và các hàm `read_*`/`parse_hello` gọi `tap(...)` cho mỗi frame. `inspector.start()` gán `protocol.tap` (M5).
+Inspector **không** làm protocol import nó: `protocol.tap = None`; khác `None` thì `protocol.send()`, các hàm đọc frame và discovery gọi `tap(transport, dir, where, frame)`. Byte file và gói âm thanh **không** đi qua tap. Nội dung `MSG2` ẩn mặc định (`inspector.show_payload`).
 
 ---
 
-## 7. Chữ ký hàm — Chốt cho M1–M2, các mốc sau bổ sung khi tới
+## 7. Chữ ký hàm chính
 
 ### `protocol.py`
 | Hàm | Mô tả |
 |---|---|
 | `ProtocolError` | dữ liệu sai định dạng |
-| `recv_exact`, `read_until_bar`, `read_size` | giữ từ V1 |
-| `valid_id(s)`, `valid_name(s)` → `bool` | kiểm tra ID / tên hiển thị (discovery, gui dùng lại) |
-| `read_id(sock)`, `read_name(sock)` | đọc + kiểm tra trường ID / tên |
-| `read_hi(sock) -> (uid, name)` | đọc cả frame `HI2` (bên mở đọc câu trả lời) |
-| `encode_hi(uid, name)`, `encode_msg(mid, text)`, `encode_ack(mid)`, `encode_ping(pid)`, `encode_pong(pid)`, `encode_bye()` → `bytes` | đóng gói, **không** gửi |
-| `send(sock, frame, lock=None)` | `sendall` một frame (trong `lock` nếu có); lỗi → `ConnectionError`. Chỗ duy nhất ghi socket chat |
-| `read_chat_frame(sock)` → `("MSG2", mid, text)` \| `("ACK2", mid)` \| `("PING2", pid)` \| `("PONG2", pid)` \| `("BYE2",)` | sau frame `HI2` |
-| `encode_hello(...)` / `parse_hello(data: bytes) -> dict` | UDP |
-| `encode_file(...)`, `read_file_header(sock)`, `encode_file_reply(...)`, `read_file_reply(sock)` | M4 |
+| `recv_exact`, `read_until_bar`, `read_size`, `read_id`, `read_name` | đọc + kiểm tra trường |
+| `valid_id(s)`, `valid_name(s)` → `bool` | dùng lại ở discovery, auth, GUI |
+| `send(sock, frame, lock=None)` | `sendall` 1 frame (trong `lock`); lỗi → `ConnectionError`. Chỗ duy nhất ghi socket chat |
+| `encode_hi / msg / ack / ping / pong / bye`, `read_hi(sock, kind=None)` | chat |
+| `read_chat_frame(sock)` → tuple `(kind, ...)` | mọi frame sau `HI2`, gồm `CALL_*` |
+| `encode_file`, `read_file_header`, `encode_file_accept / reject`, `read_file_reply`, `encode_file_result`, `read_file_result` | file |
+| `encode_call_offer / accept / reject / busy / cancel / end` | gọi thoại |
+| `encode_hello`, `parse_hello(data) -> dict`, `encode_media`, `parse_media(data)` | UDP |
 
 ### `chat.py`
-`start_server(port)`, `open_chat(peer_id)`, `send_text(peer_id, text) -> msg_id`, `leave(peer_id)`, `close_all()`, `set_current(peer_id | None)`, `history(peer_id) -> list[msg]` (trước M3).
+`start_server(port)`, `stop()`, `open_chat(peer_id) -> bool`, `send_text(peer_id, text, mid=None) -> msg` (mid = gửi lại), `send_frame(peer_id, frame) -> bool`, `leave(peer_id)`, `close_all()`, `set_current(peer_id | None)`, `load_unread(owner)`, `history(peer_id, limit=200, before_ts=None)`, `get_conn(peer_id)`.
 
 ### `discovery.py`
-`start_discovery(broadcast)`, `list_peers() -> list[dict]`, `get_peer(peer_id) -> dict | None`, `set_status(status)`, `set_name(name)`.
+`start_discovery(broadcast)`, `stop_discovery()`, `send_hello()`, `list_peers()`, `get_peer(peer_id)`, `set_status(status)`, `set_name(name)`.
 
-### `filetransfer.py` (M4)
-`send_file(peer_id, path) -> transfer_id`, `answer_offer(transfer_id, accept: bool)`, `cancel(transfer_id)`, `handle_incoming_file(sock, addr)` (chat gọi sau khi đọc `FILE2`).
+### `filetransfer.py`
+`send_file(peer_id, path) -> transfer_id` (lỗi kiểm tra ngay → `ValueError`), `answer_offer(tid, accept)`, `cancel(tid)`, `cancel_all()`, `active_count()`, `handle_incoming_file(sock, addr)`, `safe_filename(name)`, `human_size(n)`.
+
+### `storage.py` / `auth.py`
+`open_db(path)`, `close()`; users, settings (`DEFAULT_SETTINGS`), `upsert_peer`, `known_peers`, `add_message`, `set_message_status`, `load_messages`, `mark_read`, `unread_counts`, `search_peers`, `add/update/load_transfer(s)`, `add/update/load_call(s)`.
+`auth.register(username, display_name, password, confirm)`, `auth.login(username, password)`, `auth.change_password(uid, old, new)` → lỗi `AuthError`.
+
+### `monitor.py` / `inspector.py` / `voice.py`
+`monitor.start() / stop()`, `monitor.sample(peer_id)`. `inspector.start() / stop() / snapshot() / clear()`.
+`voice.start() / stop()`, `voice.call(peer_id) -> call_id` (chặn, qua `run_bg`), `accept()`, `reject()`, `hangup()`, `set_mute(bool)`, `current()`, `available()`, `list_devices()`.
 
 ### `gui_app.py`
-`run_bg(fn, *args)`: chạy trên thread lệnh; lỗi → `service_error`.
+`run_bg(fn, *args, done=None)`: chạy trên thread lệnh; lỗi → `service_error`; `done(kết quả)` gọi lại trên thread GUI.
+`App.start_session(user)` / `stop_session()`: bật/tắt server TCP, discovery, inspector, monitor, voice theo thứ tự.
 
 ---
 
-## 8. Thread — Chốt
+## 8. Thread
 
 | Thread | Chờ gì | Ghi chú |
 |---|---|---|
-| GUI (main) | sự kiện Qt | không I/O mạng/DB |
-| Lệnh (`run_bg`) | hàng đợi lệnh | connect, gửi tin, mở file… chạy tuần tự |
-| UDP broadcaster / listener / quét timeout | hẹn giờ / gói UDP / hẹn giờ | discovery |
+| GUI (main) | sự kiện Qt | không gọi hàm mạng có thể chặn |
+| Lệnh (`run_bg`) | hàng đợi lệnh | connect, gửi tin, gọi… chạy tuần tự |
+| UDP broadcaster / listener / reaper | hẹn giờ / gói UDP / hẹn giờ 1 s | discovery |
 | TCP acceptor | `accept()` | giao ngay cho worker |
-| Worker → receiver | socket | 1 thread mỗi kết nối; chat: đọc frame, trả ACK2/PONG2 |
+| Worker → receiver | socket | 1 thread mỗi kết nối; chat: đọc frame, trả ACK2/PONG2, chuyển CALL_* |
 | File sender / receiver | file + socket | 1 thread mỗi transfer |
-| Monitor | hẹn giờ 1 s | M5 |
+| Monitor | hẹn giờ 1 s | PING2 mọi peer đang có kết nối chat |
+| Voice: sender / receiver / watchdog + callback sounddevice | hàng đợi / UDP / hẹn giờ 0,5 s | chỉ khi đang gọi; callback âm thanh không làm I/O mạng |
 
-Thoát: dừng broadcaster → gửi `BYE2` (có hạn giờ) → `shutdown` + `close` mọi socket → đóng DB. Không `join()` trên thread GUI.
+Đăng xuất / thoát: `voice.stop` (CALL_END2) → hủy file → `monitor.stop` → `discovery.stop` → `chat.stop` (BYE2, hạn 1 s) → `inspector.stop` → `state.reset`; thoát hẳn thì đóng DB. Không `join()` trên thread GUI.
 
 ---
 
-## 9. Thứ tự làm (bản thử của Huy)
+## 9. Mốc
 
-| Mốc | Nội dung | Xong khi |
+| Mốc | Nội dung | Kiểm chứng |
 |---|---|---|
-| M1 | `protocol.py` V2 + `test_protocol.py` | test encode/decode, chia nhỏ, frame sai đều OK |
-| M2 | **Lát cắt mỏng**: `state`, `events`, `discovery` (HELLO2), `chat` (HI2/MSG2/ACK2/BYE2), `gui_app` + `gui_main` tối thiểu | 2 cửa sổ trên 1 máy thấy nhau, chat 2 chiều, tin hiện "Đã nhận" |
-| M3 | `storage.py`: hồ sơ, lịch sử, unread | tắt mở lại vẫn còn lịch sử |
-| M4 | File V2 + màn hình truyền file | gửi file kèm hỏi nhận, tiến độ, hủy, SHA-256 khớp |
-| M5 | Monitor + Inspector | RTT/thông lượng thật, log frame lọc được |
-| M6 | Auth, theme, settings (**Mở**) | |
-| M7 | Voice (**Mở**) | |
-
-Đăng nhập (M6) đặt **sau** lát cắt vì không cần để kiểm tra tính khả thi của mạng + GUI; `--data` đã cho mỗi instance một ID cố định.
+| M1 | `protocol.py` V2 | `test_protocol.py` |
+| M2 | `state`, `events`, `discovery`, `chat` + GUI | `test_discovery.py`, `test_chat.py`, `test_gui.py` |
+| M3 | `storage.py` | `test_storage.py` |
+| M4 | File V2 + Trung tâm truyền file | `test_filetransfer.py`, `test_gui.py` |
+| M5 | Monitor + Inspector | `test_monitor.py`, `test_gui.py` |
+| M6 | Auth, theme, settings, tray | `test_storage.py`, `test_gui.py` |
+| M7 | Voice | `test_voice.py`, `test_e2e.py` |
+| — | 2 instance thật, 2 tiến trình | `test_e2e.py` |
 
 ---
 
 ## 10. Không làm
 
-Server trung tâm, Internet/NAT, chat nhóm, video, gửi tiếp file bị đứt, mã hóa, hàng đợi tin khi peer offline, tương thích ngược với V1, CLI trên nhánh `v2`.
+Server trung tâm, Internet/NAT, chat nhóm, video, gửi tiếp file bị đứt, mã hóa, hàng đợi tin khi peer offline, tương thích ngược với V1, CLI trên nhánh `v2`, sao lưu/khôi phục (P2), avatar hiển thị phía peer (chỉ avatar cục bộ; peer thấy chữ cái đầu).
